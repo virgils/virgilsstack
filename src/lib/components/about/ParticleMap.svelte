@@ -186,8 +186,13 @@
     
     void main() {
         vec2 cxy = 2.0 * gl_PointCoord - 1.0;
-        float r = dot(cxy, cxy);
+        float r = length(cxy);
         if (r > 1.0) discard;
+
+        // Solid disc: full coverage inside, ~1px anti-aliased rim so the
+        // edge stays crisp without going jagged.
+        float edge = fwidth(r);
+        float coverage = 1.0 - smoothstep(1.0 - edge, 1.0, r);
 
         vec3 nycColor = mix(uNycBottom, uNycTop, vGradientT);
         vec3 amsColor = mix(uAmsBottom, uAmsTop, vGradientT);
@@ -199,7 +204,7 @@
           : 1.0;
 
         // Multiply final alpha by the intro transition alpha
-        float alpha = (1.0 - r) * 0.85 * vIntroAlpha; 
+        float alpha = coverage * 0.85 * vIntroAlpha;
         gl_FragColor = vec4(color * brightness, alpha);
     }
   `;
