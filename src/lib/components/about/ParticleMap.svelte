@@ -3,11 +3,11 @@
   import { BP_MD } from "$lib/breakpoints";
 
   let {
-    ambientMovement = 0.08,
+    ambientMovement = 0.06,
     numParticles = 6000,
-    spreadScale = 1.0,
+    spreadScale = .8,
     cursorSize = 5.0,
-    pointSize = 13.0,
+    pointSize = 12.0,
     pulse = false,
     nycColorTop = "#00D2FF",
     nycColorBottom = "#0066FF",
@@ -33,7 +33,7 @@
   // Location marker — kept consistent at 180 across breakpoints. (Mobile used
   // to be 360, but that's disproportionately large next to the smaller mobile
   // particles, and the half-height mobile canvas already enlarges the framing.)
-  const markerSize = 180.0;
+  const markerSize = 240.0;
 
   // City particles render ~50% smaller on mobile.
   let effectivePointSize = $derived(
