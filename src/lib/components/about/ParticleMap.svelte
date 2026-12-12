@@ -73,11 +73,52 @@
   let mouse;
   let plane;
 
-  let currentTransition = 0.0;
-  let targetTransition = 0.0;
+  // --- City switch timing (Material 3 motion) ---
+  // NYC <-> AMS morph runs on M3 "standard" easing. The marker starts a beat
+  // later and runs longer, so it lands after the particles.
+  const SWITCH_DURATION = 1000; // ms for the particles (M3 extra-long4)
+  const SWITCH_MARKER_DELAY = 150; // ms before the marker starts moving
+  const SWITCH_MARKER_DURATION = 1200; // ms for the marker's arc
+  // M3 standard — for elements that move between two on-screen positions
+  const STANDARD = [0.2, 0.0, 0.0, 1.0];
 
-  // NEW: Separate transition variable for the marker so it can be slower
-  let currentMarkerTransition = 0.0;
+  // A time-based tween that can be retargeted mid-flight: it restarts from
+  // wherever it currently is, so interrupting a switch never jumps.
+  function createTween(duration, delay = 0) {
+    return { from: 0, to: 0, start: 0, duration, delay, value: 0 };
+  }
+  function retarget(tw, to, now) {
+    tw.from = tw.value;
+    tw.to = to;
+    tw.start = now;
+  }
+  function snap(tw, to) {
+    tw.from = tw.to = tw.value = to;
+  }
+  function stepTween(tw, now) {
+    const t = Math.min(
+      Math.max((now - tw.start - tw.delay) / tw.duration, 0),
+      1,
+    );
+    tw.value = tw.from + (tw.to - tw.from) * cubicBezier(STANDARD, t);
+    return tw.value;
+  }
+
+  const particleSwitch = createTween(SWITCH_DURATION);
+  const markerSwitch = createTween(SWITCH_MARKER_DURATION, SWITCH_MARKER_DELAY);
+  let switchReady = false; // first city is shown without animating
+
+  function setCityTarget(to) {
+    if (!switchReady) {
+      snap(particleSwitch, to);
+      snap(markerSwitch, to);
+      return;
+    }
+    if (to === particleSwitch.to) return;
+    const now = performance.now();
+    retarget(particleSwitch, to, now);
+    retarget(markerSwitch, to, now);
+  }
 
   // --- Intro timing (Material 3 motion) ---
   // Every particle flies in on M3 "emphasized decelerate" for INTRO_DURATION,
@@ -183,7 +224,7 @@
             pos2.xy += mov;
         }
         
-        vec3 pos = mix(pos1, pos2, smoothstep(0.0, 1.0, uTransition));
+        vec3 pos = mix(pos1, pos2, uTransition); // uTransition is pre-eased (M3 standard)
         
         // --- Intro: wave-staggered fly-in (Material 3 emphasized decelerate) ---
         // Start time grows with distance from the marker, so the map builds
@@ -256,7 +297,7 @@
 
         vec3 nycColor = mix(uNycBottom, uNycTop, vGradientT);
         vec3 amsColor = mix(uAmsBottom, uAmsTop, vGradientT);
-        vec3 linearColor = mix(nycColor, amsColor, smoothstep(0.0, 1.0, uTransition));
+        vec3 linearColor = mix(nycColor, amsColor, uTransition);
         vec3 color = pow(linearColor, vec3(1.0 / 2.2));
 
         float brightness = uPulse > 0.5
@@ -476,7 +517,7 @@
         varying float vIntroAlpha;
 
         void main() {
-          float t = smoothstep(0.0, 1.0, uMarkerTransition);
+          float t = uMarkerTransition; // pre-eased (M3 standard)
           vec3 basePos = mix(uPosNyc, uPosAms, t);
           
           vec2 dir = uPosAms.xy - uPosNyc.xy;
@@ -518,7 +559,7 @@
           
           float pulseAlpha = outWave * (1.0 - pulseTime) * 0.4;
           
-          vec3 linearColor = mix(uColorNycMarker, uColorAmsMarker, smoothstep(0.0, 1.0, uMarkerTransition));
+          vec3 linearColor = mix(uColorNycMarker, uColorAmsMarker, uMarkerTransition);
           vec3 dotColor = pow(linearColor, vec3(1.0 / 2.2));
           
           // Layer the colored dot on top of pure white (the stroke)
@@ -663,7 +704,8 @@
   });
 
   $effect(() => {
-    targetTransition = city === "ams" ? 1.0 : 0.0;
+    setCityTarget(city === "ams" ? 1.0 : 0.0);
+    switchReady = true; // later changes animate
   });
 
   function onWindowResize() {
@@ -695,7 +737,7 @@
   function onKeyDown(event) {
     if (event.code === "Space") {
       event.preventDefault();
-      targetTransition = targetTransition === 0.0 ? 1.0 : 0.0;
+      setCityTarget(particleSwitch.to === 0.0 ? 1.0 : 0.0);
     }
   }
 
@@ -730,15 +772,10 @@
       mouseVelocity.subVectors(mouseWorld, prevMouseWorld);
     }
 
-    // 1. PARTICLES: Strong ease-out
-    let diff = targetTransition - currentTransition;
-    let particleEase = 0.03 + Math.abs(diff) * 0.12;
-    currentTransition += diff * particleEase;
-
-    // 2. MARKER: Slower ease-out so it trails behind and lands after the particles
-    let markerDiff = targetTransition - currentMarkerTransition;
-    let markerEase = 0.015 + Math.abs(markerDiff) * 0.06; // CHANGED: Lowered the base speed and multiplier
-    currentMarkerTransition += markerDiff * markerEase;
+    // City switch: time-based M3 standard tweens (marker trails the particles)
+    const now = performance.now();
+    const currentTransition = stepTween(particleSwitch, now);
+    const currentMarkerTransition = stepTween(markerSwitch, now);
 
     // Time-based intro clock (frame-rate independent)
     const introMs = introStart === null ? 0 : performance.now() - introStart;
