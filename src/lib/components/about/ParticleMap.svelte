@@ -76,9 +76,9 @@
   // --- City switch timing (Material 3 motion) ---
   // NYC <-> AMS morph runs on M3 "standard" easing. The marker starts a beat
   // later and runs longer, so it lands after the particles.
-  const SWITCH_DURATION = 1000; // ms for the particles (M3 extra-long4)
-  const SWITCH_MARKER_DELAY = 150; // ms before the marker starts moving
-  const SWITCH_MARKER_DURATION = 1200; // ms for the marker's arc
+  const SWITCH_DURATION = 700; // ms for the particles (M3 extra-long1)
+  const SWITCH_MARKER_DELAY = 100; // ms before the marker starts moving
+  const SWITCH_MARKER_DURATION = 850; // ms for the marker's arc
   // M3 standard — for elements that move between two on-screen positions
   const STANDARD = [0.2, 0.0, 0.0, 1.0];
 
