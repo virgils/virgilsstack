@@ -3,11 +3,11 @@
   import { BP_MD } from "$lib/breakpoints";
 
   let {
-    ambientMovement = 0.08,
+    ambientMovement = 0.06,
     numParticles = 6000,
-    spreadScale = 1.0,
+    spreadScale = .8,
     cursorSize = 5.0,
-    pointSize = 13.0,
+    pointSize = 12.0,
     pulse = false,
     nycColorTop = "#00D2FF",
     nycColorBottom = "#0066FF",
@@ -33,7 +33,7 @@
   // Location marker — kept consistent at 180 across breakpoints. (Mobile used
   // to be 360, but that's disproportionately large next to the smaller mobile
   // particles, and the half-height mobile canvas already enlarges the framing.)
-  const markerSize = 180.0;
+  const markerSize = 240.0;
 
   // City particles render ~50% smaller on mobile.
   let effectivePointSize = $derived(
@@ -73,18 +73,116 @@
   let mouse;
   let plane;
 
-  let currentTransition = 0.0;
-  let targetTransition = 0.0;
+  // --- City switch timing (Material 3 motion) ---
+  // NYC <-> AMS morph runs on M3 "standard" easing. The marker starts a beat
+  // later and runs longer, so it lands after the particles.
+  const SWITCH_DURATION = 700; // ms for the particles (M3 extra-long1)
+  const SWITCH_MARKER_DELAY = 100; // ms before the marker starts moving
+  const SWITCH_MARKER_DURATION = 850; // ms for the marker's arc
+  // M3 standard — for elements that move between two on-screen positions
+  const STANDARD = [0.2, 0.0, 0.0, 1.0];
 
-  // NEW: Separate transition variable for the marker so it can be slower
-  let currentMarkerTransition = 0.0;
+  // A time-based tween that can be retargeted mid-flight: it restarts from
+  // wherever it currently is, so interrupting a switch never jumps.
+  function createTween(duration, delay = 0) {
+    return { from: 0, to: 0, start: 0, duration, delay, value: 0 };
+  }
+  function retarget(tw, to, now) {
+    tw.from = tw.value;
+    tw.to = to;
+    tw.start = now;
+  }
+  function snap(tw, to) {
+    tw.from = tw.to = tw.value = to;
+  }
+  function stepTween(tw, now) {
+    const t = Math.min(
+      Math.max((now - tw.start - tw.delay) / tw.duration, 0),
+      1,
+    );
+    tw.value = tw.from + (tw.to - tw.from) * cubicBezier(STANDARD, t);
+    return tw.value;
+  }
 
-  let currentIntro = 0.0;
-  let targetIntro = 0.0;
+  const particleSwitch = createTween(SWITCH_DURATION);
+  const markerSwitch = createTween(SWITCH_MARKER_DURATION, SWITCH_MARKER_DELAY);
+  let switchReady = false; // first city is shown without animating
+
+  function setCityTarget(to) {
+    if (!switchReady) {
+      snap(particleSwitch, to);
+      snap(markerSwitch, to);
+      return;
+    }
+    if (to === particleSwitch.to) return;
+    const now = performance.now();
+    retarget(particleSwitch, to, now);
+    retarget(markerSwitch, to, now);
+  }
+
+  // --- Intro timing (Material 3 motion) ---
+  // Every particle flies in on M3 "emphasized decelerate" for INTRO_DURATION,
+  // starting in a wave that radiates out from the location marker over
+  // INTRO_STAGGER. The marker then scales/fades in last.
+  const INTRO_DURATION = 1000; // ms per particle (M3 extra-long4)
+  const INTRO_STAGGER = 600; // ms from first to last particle start
+  const INTRO_STAGGER_JITTER = 0.15; // 0 = perfect ring wave, higher = looser
+  const INTRO_FADE = 200; // ms linear opacity fade at the start of each flight
+  const INTRO_DIST_MIN = 40.0; // world units a particle starts out from its spot
+  const INTRO_DIST_MAX = 80.0;
+  const MARKER_INTRO_DELAY = INTRO_STAGGER + INTRO_DURATION * 0.7; // ms — once particles have visually settled
+  const MARKER_INTRO_DURATION = 300; // ms (M3 medium2)
+  const MARKER_INTRO_SCALE = 0.4; // marker grows from this scale to 1
+  // M3 emphasized decelerate — for elements entering the screen
+  const EMPHASIZED_DECELERATE = [0.05, 0.7, 0.1, 1.0];
+
+  let introStart = null; // performance.now() when the intro begins
+  let markerPulseTime = 0.0; // pulse clock starts only once the marker is in
+
+  // CSS-style cubic-bezier(x1, y1, x2, y2) evaluated at progress x (0–1).
+  // Bisection on the x curve, then evaluate y. Mirrors bezierEase() in GLSL.
+  function cubicBezier([x1, y1, x2, y2], x) {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    const bez = (a, b, t) =>
+      3 * a * (1 - t) * (1 - t) * t + 3 * b * (1 - t) * t * t + t * t * t;
+    let lo = 0;
+    let hi = 1;
+    let t = x;
+    for (let i = 0; i < 16; i++) {
+      t = (lo + hi) / 2;
+      if (bez(x1, x2, t) < x) lo = t;
+      else hi = t;
+    }
+    return bez(y1, y2, t);
+  }
 
   // NEW: scroll-driven spread/fade (0 = top of page, 1 = scrolled away)
   let currentScroll = 0.0;
   let targetScroll = 0.0;
+  let scrollVelocity = 0.0;
+  // Roughly how long (seconds) the scroll fade takes to catch up with the
+  // page. A critically damped spring follows the scroll, so it eases in and
+  // out instead of snapping. Higher = smoother and laggier.
+  const SCROLL_SMOOTH_TIME = 0.35;
+  let lastFrameTime = null;
+
+  // Critically damped spring toward `target` (frame-rate independent).
+  // Returns [value, velocity].
+  function smoothDamp(current, target, velocity, smoothTime, dt) {
+    const omega = 2 / smoothTime;
+    const x = omega * dt;
+    const exp = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+    const change = current - target;
+    const temp = (velocity + omega * change) * dt;
+    const newVelocity = (velocity - omega * temp) * exp;
+    let value = target + (change + temp) * exp;
+    // Don't overshoot past the target
+    if ((target - current > 0) === (value > target)) {
+      return [target, 0];
+    }
+    return [value, newVelocity];
+  }
 
   let maxAspect = 1.0;
 
@@ -97,7 +195,15 @@
     uniform float uCursorSize;
     uniform float uMapHeight;
     uniform float uTransition;
-    uniform float uIntroProgress; // NEW
+    uniform float uIntroTime;     // ms since the intro started
+    uniform float uIntroDuration; // ms per particle flight
+    uniform float uIntroStagger;  // ms spread of start times
+    uniform float uIntroJitter;   // randomness mixed into the wave stagger
+    uniform float uIntroFade;     // ms opacity fade at flight start
+    uniform vec2  uIntroDist;     // (min, max) start distance in world units
+    uniform vec2  uIntroOrigin;   // wave origin (the location marker)
+    uniform float uIntroMaxDist;  // farthest particle from the origin
+    uniform vec4  uIntroEase;     // cubic-bezier control points
     uniform float uScroll;        // NEW: 0 = at top, 1 = scrolled away
     uniform float uScrollSpread;  // NEW: max outward distance on scroll
 
@@ -107,7 +213,25 @@
     varying float vPulseOffset;
     varying float vGradientT;
     varying float vIntroAlpha; // NEW
-    
+
+    // CSS-style cubic-bezier easing: solve x(t) = x by bisection, return y(t).
+    float bezierComp(float a, float b, float t) {
+        float mt = 1.0 - t;
+        return 3.0 * a * mt * mt * t + 3.0 * b * mt * t * t + t * t * t;
+    }
+    float bezierEase(vec4 cp, float x) {
+        if (x <= 0.0) return 0.0;
+        if (x >= 1.0) return 1.0;
+        float lo = 0.0;
+        float hi = 1.0;
+        float t = x;
+        for (int i = 0; i < 16; i++) {
+            t = 0.5 * (lo + hi);
+            if (bezierComp(cp.x, cp.z, t) < x) lo = t; else hi = t;
+        }
+        return bezierComp(cp.y, cp.w, t);
+    }
+
     void main() {
         vPulseOffset = aRandomOffset.x;
         
@@ -123,31 +247,31 @@
             pos2.xy += mov;
         }
         
-        vec3 pos = mix(pos1, pos2, smoothstep(0.0, 1.0, uTransition));
+        vec3 pos = mix(pos1, pos2, uTransition); // uTransition is pre-eased (M3 standard)
         
-        // --- NEW: Intro Pull-In Animation ---
-        // Stagger each particle's timeline based on random seed (reduced stagger)
-        float staggerDelay = fract(aRandomOffset.y * 34.56) * 0.15;
-        
-        // Map global intro progress to this particle's specific timeline span
-        float pIntro = smoothstep(staggerDelay, staggerDelay + 0.85, uIntroProgress);
-        
-        // Less ease-out: exponent reduced from 3.0 to 1.5
-        float introForce = pow(1.0 - pIntro, 1.5);
-        
+        // --- Intro: wave-staggered fly-in (Material 3 emphasized decelerate) ---
+        // Start time grows with distance from the marker, so the map builds
+        // outward in a wave; a little per-particle jitter keeps it organic.
+        float wave = clamp(length(pos.xy - uIntroOrigin) / uIntroMaxDist, 0.0, 1.0);
+        float jitter = fract(aRandomOffset.y * 34.56);
+        float startMs = mix(wave, jitter, uIntroJitter) * uIntroStagger;
+        float localMs = uIntroTime - startMs;
+
+        float pIntro = clamp(localMs / uIntroDuration, 0.0, 1.0);
+        float introForce = 1.0 - bezierEase(uIntroEase, pIntro);
+
         // 360-degree radial spread (both X and Y axes)
         float angle = fract(aRandomOffset.x * 78.91) * 6.283185; // 0 to 2*PI
-        
-        // More spread: push out between 150 and 300 units
-        float spreadDist = 150.0 + fract(aRandomOffset.y * 12.34) * 150.0;
-        
+
+        // Start close enough that the fast opening of the curve is on screen
+        float spreadDist = mix(uIntroDist.x, uIntroDist.y, fract(aRandomOffset.y * 12.34));
+
         // Displace outward radially
         pos.x += cos(angle) * introForce * spreadDist;
         pos.y += sin(angle) * introForce * spreadDist;
-        
-        // CHANGED: Keep opacity low much longer. 
-        // It stays 0.0 (transparent) until 80% of its timeline, then fades in quickly.
-        vIntroAlpha = smoothstep(0.8, 1.0, pIntro);
+
+        // Quick linear fade-in at the start of each particle's flight
+        vIntroAlpha = clamp(localMs / uIntroFade, 0.0, 1.0);
         // -------------------------------------
 
         // --- NEW: Scroll Spread + Fade ---
@@ -186,12 +310,17 @@
     
     void main() {
         vec2 cxy = 2.0 * gl_PointCoord - 1.0;
-        float r = dot(cxy, cxy);
+        float r = length(cxy);
         if (r > 1.0) discard;
+
+        // Solid disc: full coverage inside, ~1px anti-aliased rim so the
+        // edge stays crisp without going jagged.
+        float edge = fwidth(r);
+        float coverage = 1.0 - smoothstep(1.0 - edge, 1.0, r);
 
         vec3 nycColor = mix(uNycBottom, uNycTop, vGradientT);
         vec3 amsColor = mix(uAmsBottom, uAmsTop, vGradientT);
-        vec3 linearColor = mix(nycColor, amsColor, smoothstep(0.0, 1.0, uTransition));
+        vec3 linearColor = mix(nycColor, amsColor, uTransition);
         vec3 color = pow(linearColor, vec3(1.0 / 2.2));
 
         float brightness = uPulse > 0.5
@@ -199,7 +328,7 @@
           : 1.0;
 
         // Multiply final alpha by the intro transition alpha
-        float alpha = (1.0 - r) * 0.85 * vIntroAlpha; 
+        float alpha = coverage * 0.85 * vIntroAlpha;
         gl_FragColor = vec4(color * brightness, alpha);
     }
   `;
@@ -341,7 +470,15 @@
         uPulse: { value: pulse ? 1.0 : 0.0 },
         uMapHeight: { value: mapHeightWorld },
         uTransition: { value: 0.0 },
-        uIntroProgress: { value: 0.0 }, // NEW
+        uIntroTime: { value: 0.0 },
+        uIntroDuration: { value: INTRO_DURATION },
+        uIntroStagger: { value: INTRO_STAGGER },
+        uIntroJitter: { value: INTRO_STAGGER_JITTER },
+        uIntroFade: { value: INTRO_FADE },
+        uIntroDist: { value: new THREE.Vector2(INTRO_DIST_MIN, INTRO_DIST_MAX) },
+        uIntroOrigin: { value: new THREE.Vector2(0, 0) }, // set once the marker position is known
+        uIntroMaxDist: { value: 1.0 },
+        uIntroEase: { value: new THREE.Vector4(...EMPHASIZED_DECELERATE) },
         uScroll: { value: 0.0 }, // NEW
         uScrollSpread: { value: scrollSpread }, // NEW
       },
@@ -373,18 +510,37 @@
       1.0,
     );
 
+    // Intro wave radiates from the marker of the city shown first.
+    const introOrigin = city === "ams" ? locAmsPos : locNycPos;
+    const introPositions =
+      city === "ams" ? amsArrays.positions : nycArrays.positions;
+    let introMaxDist = 0;
+    for (let i = 0; i < introPositions.length; i += 3) {
+      const d = Math.hypot(
+        introPositions[i] - introOrigin.x,
+        introPositions[i + 1] - introOrigin.y,
+      );
+      if (d > introMaxDist) introMaxDist = d;
+    }
+    particlesMaterial.uniforms.uIntroOrigin.value.set(
+      introOrigin.x,
+      introOrigin.y,
+    );
+    particlesMaterial.uniforms.uIntroMaxDist.value = introMaxDist || 1.0;
+
     locationMaterial = new THREE.ShaderMaterial({
       vertexShader: `
         uniform vec3 uPosNyc;
         uniform vec3 uPosAms;
         uniform float uMarkerTransition;
-        uniform float uIntroProgress;
+        uniform float uMarkerIntro;      // 0 → 1, already eased (emphasized decelerate)
+        uniform float uMarkerIntroScale; // starting scale for the intro
         uniform float uMarkerSize;       // NEW: Import uniform
         uniform float uScroll;           // NEW
         varying float vIntroAlpha;
 
         void main() {
-          float t = smoothstep(0.0, 1.0, uMarkerTransition);
+          float t = uMarkerTransition; // pre-eased (M3 standard)
           vec3 basePos = mix(uPosNyc, uPosAms, t);
           
           vec2 dir = uPosAms.xy - uPosNyc.xy;
@@ -394,12 +550,13 @@
           basePos.xy += normal * arcT * 3.0; 
           
           // Fade the marker out faster than the particles (gone by ~55% scroll)
-          vIntroAlpha = smoothstep(0.8, 1.0, uIntroProgress) * (1.0 - smoothstep(0.0, 0.55, uScroll));
+          vIntroAlpha = uMarkerIntro * (1.0 - smoothstep(0.0, 0.55, uScroll));
           vec4 mvPosition = modelViewMatrix * vec4(basePos, 1.0);
           gl_Position = projectionMatrix * mvPosition;
-          
-          // CHANGED: Use the uniform variable
-          gl_PointSize = floor(uMarkerSize * (30.0 / -mvPosition.z) + 0.5); 
+
+          // Grow from uMarkerIntroScale to full size as it fades in
+          float introScale = mix(uMarkerIntroScale, 1.0, uMarkerIntro);
+          gl_PointSize = floor(uMarkerSize * introScale * (30.0 / -mvPosition.z) + 0.5);
         }
       `,
       fragmentShader: `
@@ -425,7 +582,7 @@
           
           float pulseAlpha = outWave * (1.0 - pulseTime) * 0.4;
           
-          vec3 linearColor = mix(uColorNycMarker, uColorAmsMarker, smoothstep(0.0, 1.0, uMarkerTransition));
+          vec3 linearColor = mix(uColorNycMarker, uColorAmsMarker, uMarkerTransition);
           vec3 dotColor = pow(linearColor, vec3(1.0 / 2.2));
           
           // Layer the colored dot on top of pure white (the stroke)
@@ -450,7 +607,8 @@
         uPosNyc: { value: locNycPos },
         uPosAms: { value: locAmsPos },
         uMarkerTransition: { value: 0 },
-        uIntroProgress: { value: 0 },
+        uMarkerIntro: { value: 0 },
+        uMarkerIntroScale: { value: MARKER_INTRO_SCALE },
         uScroll: { value: 0 }, // NEW
         uMarkerSize: { value: markerSize }, // NEW: Register uniform
         uColorNycMarker: { value: new THREE.Color(amsColorBottom) },
@@ -485,7 +643,7 @@
 
     // Trigger the intro animation 10ms after mounting
     setTimeout(() => {
-      targetIntro = 1.0;
+      introStart = performance.now();
     }, 10);
   });
 
@@ -569,7 +727,8 @@
   });
 
   $effect(() => {
-    targetTransition = city === "ams" ? 1.0 : 0.0;
+    setCityTarget(city === "ams" ? 1.0 : 0.0);
+    switchReady = true; // later changes animate
   });
 
   function onWindowResize() {
@@ -601,7 +760,7 @@
   function onKeyDown(event) {
     if (event.code === "Space") {
       event.preventDefault();
-      targetTransition = targetTransition === 0.0 ? 1.0 : 0.0;
+      setCityTarget(particleSwitch.to === 0.0 ? 1.0 : 0.0);
     }
   }
 
@@ -636,35 +795,51 @@
       mouseVelocity.subVectors(mouseWorld, prevMouseWorld);
     }
 
-    // 1. PARTICLES: Strong ease-out
-    let diff = targetTransition - currentTransition;
-    let particleEase = 0.03 + Math.abs(diff) * 0.12;
-    currentTransition += diff * particleEase;
+    // City switch: time-based M3 standard tweens (marker trails the particles)
+    const now = performance.now();
+    const currentTransition = stepTween(particleSwitch, now);
+    const currentMarkerTransition = stepTween(markerSwitch, now);
 
-    // 2. MARKER: Slower ease-out so it trails behind and lands after the particles
-    let markerDiff = targetTransition - currentMarkerTransition;
-    let markerEase = 0.015 + Math.abs(markerDiff) * 0.06; // CHANGED: Lowered the base speed and multiplier
-    currentMarkerTransition += markerDiff * markerEase;
+    // Time-based intro clock (frame-rate independent)
+    const introMs = introStart === null ? 0 : performance.now() - introStart;
+    const markerT = Math.min(
+      Math.max((introMs - MARKER_INTRO_DELAY) / MARKER_INTRO_DURATION, 0),
+      1,
+    );
+    const markerIntro = cubicBezier(EMPHASIZED_DECELERATE, markerT);
 
-    currentIntro += (targetIntro - currentIntro) * 0.04;
-
-    // Smoothly ease the scroll spread/fade toward its target
-    currentScroll += (targetScroll - currentScroll) * 0.1;
+    // Smoothly ease the scroll spread/fade toward its target (spring, time-based).
+    // dt is capped so returning to a background tab doesn't jump.
+    const frameNow = performance.now();
+    const dt =
+      lastFrameTime === null
+        ? 1 / 60
+        : Math.min((frameNow - lastFrameTime) / 1000, 0.1);
+    lastFrameTime = frameNow;
+    [currentScroll, scrollVelocity] = smoothDamp(
+      currentScroll,
+      targetScroll,
+      scrollVelocity,
+      SCROLL_SMOOTH_TIME,
+      dt,
+    );
 
     if (particlesMaterial) {
       particlesMaterial.uniforms.uTime.value += 0.01;
       particlesMaterial.uniforms.uMouse.value.copy(mouseWorld);
       particlesMaterial.uniforms.uMouseVelocity.value.copy(mouseVelocity);
       particlesMaterial.uniforms.uTransition.value = currentTransition;
-      particlesMaterial.uniforms.uIntroProgress.value = currentIntro;
+      particlesMaterial.uniforms.uIntroTime.value = introMs;
       particlesMaterial.uniforms.uScroll.value = currentScroll;
     }
 
     if (locationMaterial) {
-      locationMaterial.uniforms.uTime.value += 0.02;
+      // Hold the pulse clock until the marker has finished its entrance
+      if (markerT >= 1) markerPulseTime += 0.02;
+      locationMaterial.uniforms.uTime.value = markerPulseTime;
       locationMaterial.uniforms.uMarkerTransition.value =
         currentMarkerTransition; // Pass the separate slower value
-      locationMaterial.uniforms.uIntroProgress.value = currentIntro;
+      locationMaterial.uniforms.uMarkerIntro.value = markerIntro;
       locationMaterial.uniforms.uScroll.value = currentScroll;
     }
 
