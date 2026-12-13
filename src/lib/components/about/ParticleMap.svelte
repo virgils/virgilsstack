@@ -160,6 +160,29 @@
   // NEW: scroll-driven spread/fade (0 = top of page, 1 = scrolled away)
   let currentScroll = 0.0;
   let targetScroll = 0.0;
+  let scrollVelocity = 0.0;
+  // Roughly how long (seconds) the scroll fade takes to catch up with the
+  // page. A critically damped spring follows the scroll, so it eases in and
+  // out instead of snapping. Higher = smoother and laggier.
+  const SCROLL_SMOOTH_TIME = 0.35;
+  let lastFrameTime = null;
+
+  // Critically damped spring toward `target` (frame-rate independent).
+  // Returns [value, velocity].
+  function smoothDamp(current, target, velocity, smoothTime, dt) {
+    const omega = 2 / smoothTime;
+    const x = omega * dt;
+    const exp = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+    const change = current - target;
+    const temp = (velocity + omega * change) * dt;
+    const newVelocity = (velocity - omega * temp) * exp;
+    let value = target + (change + temp) * exp;
+    // Don't overshoot past the target
+    if ((target - current > 0) === (value > target)) {
+      return [target, 0];
+    }
+    return [value, newVelocity];
+  }
 
   let maxAspect = 1.0;
 
@@ -785,8 +808,21 @@
     );
     const markerIntro = cubicBezier(EMPHASIZED_DECELERATE, markerT);
 
-    // Smoothly ease the scroll spread/fade toward its target
-    currentScroll += (targetScroll - currentScroll) * 0.1;
+    // Smoothly ease the scroll spread/fade toward its target (spring, time-based).
+    // dt is capped so returning to a background tab doesn't jump.
+    const frameNow = performance.now();
+    const dt =
+      lastFrameTime === null
+        ? 1 / 60
+        : Math.min((frameNow - lastFrameTime) / 1000, 0.1);
+    lastFrameTime = frameNow;
+    [currentScroll, scrollVelocity] = smoothDamp(
+      currentScroll,
+      targetScroll,
+      scrollVelocity,
+      SCROLL_SMOOTH_TIME,
+      dt,
+    );
 
     if (particlesMaterial) {
       particlesMaterial.uniforms.uTime.value += 0.01;
