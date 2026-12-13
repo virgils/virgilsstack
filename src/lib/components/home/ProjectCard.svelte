@@ -298,11 +298,14 @@
     height: 100%;
     top: 0;
     left: 0;
-    transition: width 0.4s ease-out;
+    /* Shrinks toward the left edge. scaleX instead of width: same look, no
+       relayout. M3 emphasized — its short wind-up keeps the wipe visible. */
+    transform-origin: left center;
+    transition: transform var(--duration-extra-long1) var(--ease-emphasized);
   }
 
   .reveal-wipe .media-wrapper.show:before {
-    width: 0%;
+    transform: scaleX(0);
   }
 
   /* Hover state for external (↗) and blocked (lock) cards: dim the media and
@@ -365,25 +368,27 @@
     height: 100%;
     top: 0;
     left: 0;
-    /* Removed global transition, applying specifically to each below */
+    transform-origin: left center;
+    /* M3 emphasized; per-line delay set below */
+    transition: transform var(--duration-long4) var(--ease-emphasized);
   }
 
   /* Reveal text by shrinking cover */
   .reveal-wipe .card-info span.show:before {
-    width: 0%;
+    transform: scaleX(0);
   }
 
-  /* Staggered Transitions written in full shorthand: property duration easing delay */
-  .reveal-wipe .card-client:before {
-    transition: width 0.4s ease-out 0.1s;
+  /* Staggered reveal — tight 75ms steps, closer to M3's quick stagger */
+  .reveal-wipe .card-info .card-client:before {
+    transition-delay: 0.1s;
   }
 
-  .reveal-wipe .card-project:before {
-    transition: width 0.4s ease-out 0.25s;
+  .reveal-wipe .card-info .card-project:before {
+    transition-delay: 0.175s;
   }
 
-  .reveal-wipe .card-year:before {
-    transition: width 0.4s ease-out 0.4s;
+  .reveal-wipe .card-info .card-year:before {
+    transition-delay: 0.25s;
   }
 
   /* FADEIN mode — fade the title/year in (media already fades via opacity),
