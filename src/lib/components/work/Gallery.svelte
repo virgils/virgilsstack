@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fade, scale } from "svelte/transition";
+  import { EASE, DURATION, ease } from "$lib/motion";
   import placeholders from "$lib/placeholders.json";
   import { lazyMedia } from "$lib/actions/lazyMedia";
 
@@ -119,7 +120,8 @@
     aria-modal="true"
     aria-label="Image viewer"
     style="--lb-bg: {modalBackground};"
-    transition:fade={{ duration: 200 }}
+    in:fade={{ duration: DURATION.medium2, easing: ease(EASE.standard) }}
+    out:fade={{ duration: DURATION.short4, easing: ease(EASE.standard) }}
   >
     <!-- Full-screen backdrop doubles as the close target -->
     <button class="lb-backdrop" aria-label="Close" onclick={close}></button>
@@ -170,7 +172,19 @@
       </button>
     {/if}
 
-    <figure class="lb-content" transition:scale={{ duration: 200, start: 0.96 }}>
+    <figure
+      class="lb-content"
+      in:scale={{
+        duration: DURATION.medium2,
+        start: 0.96,
+        easing: ease(EASE.emphasizedDecelerate),
+      }}
+      out:scale={{
+        duration: DURATION.short4,
+        start: 0.96,
+        easing: ease(EASE.emphasizedAccelerate),
+      }}
+    >
       <img src={activeItem.media} alt={activeItem.alt ?? ""} />
       {#if activeItem.caption}
         <figcaption>{@html activeItem.caption}</figcaption>

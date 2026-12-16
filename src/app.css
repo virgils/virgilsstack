@@ -49,6 +49,8 @@
   --duration-long2: 500ms;
   --duration-long4: 600ms;
   --duration-extra-long1: 700ms;
+  --duration-extra-long4: 1000ms;
+  /* JS mirror of these tokens: src/lib/motion.ts — keep in sync. */
 }
 
 @media (--bp-md) {

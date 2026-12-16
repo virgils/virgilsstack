@@ -3,7 +3,7 @@
   import faviconWhite from "$lib/assets/favicon.white.png";
   import { LogoAnimation, categories } from "$lib";
   import { fade, fly } from "svelte/transition";
-  import { cubicOut } from "svelte/easing";
+  import { EASE, DURATION, ease } from "$lib/motion";
   import { page } from "$app/state";
   import "../app.css"; // Ensure your global variables are imported here
 
@@ -112,14 +112,24 @@
   <button
     class="nav-backdrop"
     aria-label="Close menu"
-    transition:fade={{ duration: 250 }}
+    in:fade={{ duration: DURATION.long2, easing: ease(EASE.standard) }}
+    out:fade={{ duration: DURATION.short4, easing: ease(EASE.standard) }}
     onclick={() => (menuOpen = false)}
   ></button>
   <!-- Slide-out drawer -->
   <div
     id="nav-menu"
     class="nav-drawer"
-    transition:fly={{ x: 320, duration: 320, easing: cubicOut }}
+    in:fly={{
+      x: 320,
+      duration: DURATION.long2,
+      easing: ease(EASE.emphasizedDecelerate),
+    }}
+    out:fly={{
+      x: 320,
+      duration: DURATION.short4,
+      easing: ease(EASE.emphasizedAccelerate),
+    }}
   >
     {@render navItems()}
   </div>
@@ -358,7 +368,10 @@
   }
 
   .fade-in-on-load {
-    animation: initialFade 0.4s ease-in backwards;
+    /* M3: entering → emphasized decelerate (was ease-in, which starts slow
+       and lands abruptly — backwards for something arriving). */
+    animation: initialFade var(--duration-medium4)
+      var(--ease-emphasized-decelerate) backwards;
   }
 
   div {

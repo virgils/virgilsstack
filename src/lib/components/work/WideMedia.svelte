@@ -153,7 +153,8 @@
     width: 100%;
     display: block;
     overflow: hidden;
-    transition: aspect-ratio 0.8s cubic-bezier(0.25, 1, 0.5, 1); /* Smooth expansion */
+    /* Expansion is a big shape change → M3 emphasized. */
+    transition: aspect-ratio var(--duration-extra-long1) var(--ease-emphasized);
   }
 
   /* Blurred placeholder backdrop — fades out once the media loads so it never

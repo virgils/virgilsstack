@@ -31,9 +31,10 @@
     width: 22px;
     height: 22px;
     transform-style: preserve-3d;
+    /* M3 standard (replaces Material 2's cubic-bezier(0.4, 0, 0.2, 1)). */
     transition:
-      transform 0.5s cubic-bezier(0.4, 0, 0.2, 1),
-      opacity 0.5s ease;
+      transform var(--duration-long2) var(--ease-standard),
+      opacity var(--duration-long2) var(--ease-standard);
   }
 
   .sq-inner {

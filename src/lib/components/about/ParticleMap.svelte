@@ -1,6 +1,7 @@
 <script>
   import { onMount, onDestroy } from "svelte";
   import { BP_MD } from "$lib/breakpoints";
+  import { EASE, DURATION, cubicBezier } from "$lib/motion";
 
   let {
     ambientMovement = 0.06,
@@ -76,11 +77,11 @@
   // --- City switch timing (Material 3 motion) ---
   // NYC <-> AMS morph runs on M3 "standard" easing. The marker starts a beat
   // later and runs longer, so it lands after the particles.
-  const SWITCH_DURATION = 700; // ms for the particles (M3 extra-long1)
+  const SWITCH_DURATION = DURATION.extraLong1; // ms for the particles
   const SWITCH_MARKER_DELAY = 100; // ms before the marker starts moving
   const SWITCH_MARKER_DURATION = 850; // ms for the marker's arc
   // M3 standard — for elements that move between two on-screen positions
-  const STANDARD = [0.2, 0.0, 0.0, 1.0];
+  const STANDARD = EASE.standard;
 
   // A time-based tween that can be retargeted mid-flight: it restarts from
   // wherever it currently is, so interrupting a switch never jumps.
@@ -124,38 +125,22 @@
   // Every particle flies in on M3 "emphasized decelerate" for INTRO_DURATION,
   // starting in a wave that radiates out from the location marker over
   // INTRO_STAGGER. The marker then scales/fades in last.
-  const INTRO_DURATION = 1000; // ms per particle (M3 extra-long4)
+  const INTRO_DURATION = DURATION.extraLong4; // ms per particle
   const INTRO_STAGGER = 600; // ms from first to last particle start
   const INTRO_STAGGER_JITTER = 0.15; // 0 = perfect ring wave, higher = looser
   const INTRO_FADE = 200; // ms linear opacity fade at the start of each flight
   const INTRO_DIST_MIN = 40.0; // world units a particle starts out from its spot
   const INTRO_DIST_MAX = 80.0;
   const MARKER_INTRO_DELAY = INTRO_STAGGER + INTRO_DURATION * 0.7; // ms — once particles have visually settled
-  const MARKER_INTRO_DURATION = 300; // ms (M3 medium2)
+  const MARKER_INTRO_DURATION = DURATION.medium2; // ms
   const MARKER_INTRO_SCALE = 0.4; // marker grows from this scale to 1
   // M3 emphasized decelerate — for elements entering the screen
-  const EMPHASIZED_DECELERATE = [0.05, 0.7, 0.1, 1.0];
+  const EMPHASIZED_DECELERATE = EASE.emphasizedDecelerate;
 
   let introStart = null; // performance.now() when the intro begins
   let markerPulseTime = 0.0; // pulse clock starts only once the marker is in
 
-  // CSS-style cubic-bezier(x1, y1, x2, y2) evaluated at progress x (0–1).
-  // Bisection on the x curve, then evaluate y. Mirrors bezierEase() in GLSL.
-  function cubicBezier([x1, y1, x2, y2], x) {
-    if (x <= 0) return 0;
-    if (x >= 1) return 1;
-    const bez = (a, b, t) =>
-      3 * a * (1 - t) * (1 - t) * t + 3 * b * (1 - t) * t * t + t * t * t;
-    let lo = 0;
-    let hi = 1;
-    let t = x;
-    for (let i = 0; i < 16; i++) {
-      t = (lo + hi) / 2;
-      if (bez(x1, x2, t) < x) lo = t;
-      else hi = t;
-    }
-    return bez(y1, y2, t);
-  }
+  // cubicBezier() comes from $lib/motion (mirrored by bezierEase() in GLSL).
 
   // NEW: scroll-driven spread/fade (0 = top of page, 1 = scrolled away)
   let currentScroll = 0.0;
